@@ -1,0 +1,80 @@
+# ConsorIA em um servidor próprio (VPS) ou no seu computador.
+#   1) cp .env.example .env   (preencha AUTH_SECRET, CRON_SECRET, ENCRYPTION_KEY e APP_URL)
+#   2) docker compose up -d --build
+#   3) abra o APP_URL e crie a conta do administrador
+# Com domínio próprio e HTTPS automático:
+#   DOMAIN=app.seudominio.com.br docker compose --profile https up -d
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: consoria
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d consoria"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/consoria
+    ports:
+      - "3000:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Agendador: publica os posts, gera vídeos e atualiza métricas a cada minuto.
+  cron:
+    image: alpine:3.20
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      - app
+    command: >
+      sh -c 'sleep 20; while true; do
+      wget -qO- --header "Authorization: Bearer $$CRON_SECRET" --post-data "" http://app:3000/api/cron/tick || echo "agendador: falha";
+      echo; sleep 60; done'
+
+  # Backup diário do banco em ./backups (mantém os últimos 14 dias).
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    volumes:
+      - ./backups:/backups
+    depends_on:
+      db:
+        condition: service_healthy
+    command: >
+      sh -c 'while true; do
+      pg_dump -h db -U postgres consoria | gzip > /backups/consoria-$$(date +%F).sql.gz;
+      ls -1t /backups/consoria-*.sql.gz | tail -n +15 | xargs -r rm -f;
+      sleep 86400; done'
+
+  # HTTPS automático com Let's Encrypt. Ative com: --profile https
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    profiles: ["https"]
+    ports:
+      - "80:80"
+      - "443:443"
+    command: caddy reverse-proxy --from ${DOMAIN:-localhost} --to app:3000
+    volumes:
+      - caddy_data:/data
+    depends_on:
+      - app
+
+volumes:
+  pgdata:
+  caddy_data:

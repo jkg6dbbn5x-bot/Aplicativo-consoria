@@ -1,0 +1,60 @@
+name: CI
+
+# Roda a cada push e pull request: tipos, testes unitários, migrações,
+# build de produção e um teste de ponta a ponta no navegador.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: consoria
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/consoria
+      APP_URL: http://localhost:3000
+      AUTH_SECRET: ci-auth-secret-0123456789abcdef0123456789
+      CRON_SECRET: ci-cron-secret
+      ENCRYPTION_KEY: ci-encryption-key-0123456789
+      DEMO_MODE: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Tipos
+        run: npm run typecheck
+      - name: Testes unitários
+        run: npm test
+      - name: Migrações
+        run: REQUIRE_MIGRATIONS=1 npm run db:migrate
+      - name: Build
+        run: npm run build
+      - name: Navegador (Playwright)
+        run: npx playwright install --with-deps chromium
+      - name: Teste de ponta a ponta
+        run: npm run test:e2e -- --trace off
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: playwright-report
+          retention-days: 7

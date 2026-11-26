@@ -1,0 +1,30 @@
+name: Agendador
+
+# Chama o agendador do app a cada 5 minutos (publica posts, gera vídeos, atualiza métricas).
+# Serve para qualquer hospedagem (Vercel Hobby/Pro, Render, VPS).
+# Configure em Settings > Secrets and variables > Actions:
+#   APP_URL     ex.: https://consoria.vercel.app
+#   CRON_SECRET o mesmo valor configurado no app
+# Na Vercel Pro você pode trocar por "*/5 * * * *" no vercel.json e desligar este workflow.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Chamar /api/cron/tick
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "Agendador desligado: cadastre os secrets APP_URL e CRON_SECRET."
+            exit 0
+          fi
+          curl -fsS --max-time 300 -X POST \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "$APP_URL/api/cron/tick"
